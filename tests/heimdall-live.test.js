@@ -202,6 +202,38 @@ test("the shipped 472 layout parses completely", () => {
   assert.ok(layout.structures.some(s => s.kind === "capitol" && s.x === 499 && s.y === 499));
 });
 
+test("parseMessage keeps a Season 7 area's season and nothing else", () => {
+  const areaOf = area => live.parseMessage(JSON.stringify({ type: "status", cameras: [{ camera: "sat04", state: "live", area }] })).cameras[0].area;
+  const box = { server: 100, left: 100, bottom: 0, right: 460, top: 480 };
+  assert.deepEqual(areaOf({ ...box, season: 7 }), { ...box, season: 7 });
+  assert.deepEqual(areaOf({ ...box, season: "7" }), box, "a season must be a number");
+  assert.deepEqual(areaOf({ ...box, season: 0 }), box);
+});
+
+test("layoutKey shares one layout across Season 7 servers", () => {
+  assert.equal(live.layoutKey({ server: 472, season: 7 }), "s7");
+  assert.equal(live.layoutKey({ server: 100, season: 7 }), "s7");
+  assert.equal(live.layoutKey({ server: 472 }), "472", "a Season 6 warzone keeps its own file");
+  assert.equal(live.layoutKey({ server: 0 }), "");
+  assert.equal(live.layoutKey(null), "");
+});
+
+test("the shipped Season 7 layout parses completely", () => {
+  const raw = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "data", "heimdall", "layouts", "s7.json"), "utf8"));
+  const layout = live.parseLayout(raw);
+  assert.equal(layout.season, 7);
+  assert.equal(layout.structures.length, 321, "100 cities, 168 strongholds, 30 temples, 10 trade posts, 4 consoles, the pyramid, 8 cannons");
+  const count = kind => layout.structures.filter(s => s.kind === kind).length;
+  assert.deepEqual([count("city"), count("stronghold"), count("temple"), count("tradepost"), count("console"), count("capitol"), count("cannon")],
+    [100, 168, 30, 10, 4, 1, 8]);
+  // Packed-position coordinates: the in-game X + 1 (server 100's wire, 2026-11-24).
+  assert.ok(layout.structures.some(s => s.kind === "capitol" && s.name === "Great Pyramid" && s.x === 500 && s.y === 497));
+  assert.ok(layout.structures.some(s => s.name === "Village" && s.level === 1 && s.x === 225 && s.y === 74));
+  assert.deepEqual(layout.footprints.city, { core: 7, zone: 13 });
+  assert.deepEqual(layout.footprints.stronghold, { core: 5, zone: 11 });
+  assert.deepEqual(layout.footprints.temple, { core: 7, zone: 17 });
+});
+
 test("parseMessage defaults a missing clock and map width to zero", () => {
   const message = live.parseMessage(JSON.stringify({ type: "status", cameras: [] }));
   assert.equal(message.t, 0);

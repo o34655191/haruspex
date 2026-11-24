@@ -32,7 +32,10 @@
     offline: "#ff5d5d", pad: "#7f93a6", preview: "#a7b6ff", other: "#9db0c2",
   };
 
-  const STRUCTURE_COLORS = { city: "#f0b35a", stronghold: "#46d6b0", tradepost: "#b99cff", outpost: "#ff8fa3", capitol: "#ffd166" };
+  const STRUCTURE_COLORS = {
+    city: "#f0b35a", stronghold: "#46d6b0", tradepost: "#b99cff", outpost: "#ff8fa3", capitol: "#ffd166",
+    temple: "#ff8fa3", console: "#7cc7ff", cannon: "#ffb37c",
+  };
 
   // feedUrl is a satellite's live feed. ?relay=ws://localhost:8082/ws
   // (honoured on dev hosts only) replaces every satellite's relay.
@@ -86,9 +89,11 @@
   }
 
   const layouts = new Map();
-  // loadLayout reads a server's season structures; a server without a layout
-  // file (or a page opened as file://) simply shows none.
-  function loadLayout(server) {
+  // loadLayout reads a map's season structures by layout key (a server id, or
+  // "s7" for every Season 7 server: HeimdallLive.layoutKey); a map without a
+  // layout file (or a page opened as file://) simply shows none.
+  function loadLayout(key) {
+    const server = String(key);
     if (!layouts.has(server)) {
       layouts.set(server, fetch(`data/heimdall/layouts/${encodeURIComponent(server)}.json`)
         .then(response => (response.ok ? response.json() : null))

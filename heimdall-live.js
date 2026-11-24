@@ -77,13 +77,26 @@
   }
 
   // validArea checks the rectangle a camera watches: local tiles, with the
-  // right and top edges exclusive. Anything else means "area unknown".
+  // right and top edges exclusive. Anything else means "area unknown". A
+  // season (7: the server's own Season 7 map) is kept only when the relay
+  // sends one.
   function validArea(area) {
     if (!area || typeof area !== "object") return null;
-    const { server, left, bottom, right, top } = area;
+    const { server, left, bottom, right, top, season } = area;
     const inMap = value => Number.isInteger(value) && value >= 0 && value <= MAX_AREA_COORD;
     if (![left, bottom, right, top].every(inMap) || right <= left || top <= bottom) return null;
-    return { server: Number.isInteger(server) && server > 0 ? server : 0, left, bottom, right, top };
+    const out = { server: Number.isInteger(server) && server > 0 ? server : 0, left, bottom, right, top };
+    if (Number.isInteger(season) && season > 0 && season < 100) out.season = season;
+    return out;
+  }
+
+  // layoutKey names the structure layout file (data/heimdall/layouts/<key>.json)
+  // for what a camera or Mission Control looks at: every Season 7 server shares
+  // one layout ("s7"); other maps have one per server.
+  function layoutKey(area) {
+    if (!area) return "";
+    if (area.season === 7) return "s7";
+    return Number.isInteger(area.server) && area.server > 0 ? String(area.server) : "";
   }
 
   function validCameras(cameras) {
@@ -100,7 +113,9 @@
       }));
   }
 
-  const STRUCTURE_KINDS = ["city", "stronghold", "tradepost", "outpost", "capitol"];
+  // Season 6 layouts use city…capitol; Season 7 adds temples, consoles and the
+  // capitol's cannons and missile factories.
+  const STRUCTURE_KINDS = ["city", "stronghold", "tradepost", "outpost", "capitol", "temple", "console", "cannon"];
   const MAX_FOOTPRINT = 200;
 
   function validFootprint(raw) {
@@ -109,9 +124,10 @@
     return { core, zone };
   }
 
-  // parseLayout checks a season layout file (data/heimdall/layouts/<server>.json):
+  // parseLayout checks a season layout file (data/heimdall/layouts/<key>.json):
   // per-kind footprints, the core and the grey zone around it in tiles, and
-  // structures as [kind, name, level, x, y, buff] at their centre tile.
+  // structures as [kind, name, level, x, y, buff] at their centre tile. The
+  // file's season (6, 7) comes along so a page can tell the maps apart.
   function parseLayout(raw) {
     if (!raw || typeof raw !== "object" || !Array.isArray(raw.structures)) return null;
     const footprints = Object.fromEntries(STRUCTURE_KINDS.map(kind => [kind, validFootprint(raw.footprints?.[kind])]));
@@ -126,7 +142,8 @@
         y,
         buff: scalar(buff),
       }));
-    return { footprints, structures };
+    const season = Number.isInteger(raw.season) && raw.season > 0 && raw.season < 100 ? raw.season : 0;
+    return { season, footprints, structures };
   }
 
   // parseMessage turns one relay frame into a checked message, or null.
@@ -314,7 +331,7 @@
     return { reconnectNow, idleFor, stop };
   }
 
-  const api = { DEFAULT_RELAY, STABLE_MS, relayUrl, retryDelay, parseMessage, parseLayout, syncClock, ago, describeStatus, connect };
+  const api = { DEFAULT_RELAY, STABLE_MS, relayUrl, retryDelay, parseMessage, parseLayout, layoutKey, syncClock, ago, describeStatus, connect };
   root.HeimdallLive = api;
   if (typeof module === "object" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

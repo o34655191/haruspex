@@ -186,6 +186,7 @@ a.sat-card:hover,a.sat-card:focus-visible{border-color:rgba(167,182,255,.7);back
 .presets button:disabled{opacity:.45;cursor:not-allowed}
 /* Season map picker: the chosen server's map as a north-up 3×3. */
 .season-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin-top:4px}
+.season-grid.is-group{grid-template-columns:repeat(4,minmax(0,1fr))}
 .season-grid[hidden]{display:none}
 .season-grid button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:36px;border:1px solid var(--line);border-radius:8px;background:#0e141c;color:var(--ink-dim);font:11px var(--mono);cursor:pointer}
 .season-grid button:hover:not(:disabled),.season-grid button:focus-visible{border-color:var(--orbit);color:var(--orbit-soft);outline:none}

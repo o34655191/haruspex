@@ -23,13 +23,17 @@
   // of the warzone's width.
   const VIEW_MARGIN = .12;
   const CAMERA_STATE_COLORS = { live: "#8de0b5", moving: "#ffd166", connecting: "#ffd166", stale: "#ffd166", down: "#ff5d5d" };
-  // Season structures (data/heimdall/layouts/<server>.json) by kind; the
-  // capitol has its own overlay, so it is only a click target here.
+  // Season structures (data/heimdall/layouts/<server>.json, or s7.json for every
+  // Season 7 server) by kind; on Season 6 maps the capitol has its own
+  // overlay, so its layout entry is only a click target there.
   const STRUCTURE_STYLES = {
     city: { color: "#f0b35a", key: "City" },
     stronghold: { color: "#46d6b0", key: "Stronghold" },
     tradepost: { color: "#b99cff", key: "Trade post" },
     outpost: { color: "#ff8fa3", key: "Outpost" },
+    temple: { color: "#ff8fa3", key: "Temple" },
+    console: { color: "#7cc7ff", key: "Console" },
+    cannon: { color: "#ffb37c", key: "Cannon / factory" },
     capitol: { color: "#ffd166", key: "Capitol" },
   };
   const canvas = document.getElementById("map");
@@ -824,6 +828,9 @@
 
   function drawCapitol(width, height) {
     if (!ui.showCapitol.checked) return;
+    // The cross, cannons and no-teleport square are Season 6's capitol; a
+    // Season 7 map draws its Great Pyramid and cannons from the layout.
+    if (live?.layout?.season === 7) return;
 
     const boundary = CAPITOL.boundary.map(([x, y]) => [CAPITOL.x + x, CAPITOL.y + y]);
     mapPath(boundary, width, height);
@@ -1310,7 +1317,7 @@
       selectBusyUntil: 0,
       feed: null,
       layout: null,
-      layoutServer: 0,
+      layoutKey: "",
       showStructures: null,
       paletteRestored: false,
       pendingSelection: null,
@@ -1390,12 +1397,13 @@
       live.cameras = message.cameras;
       // The watched server is the natural home side, unless the viewer
       // picked one already (populateServers keeps a previous choice).
-      const home = message.cameras.find(camera => camera.area?.server)?.area.server;
+      const watched = message.cameras.find(camera => camera.area?.server)?.area;
+      const home = watched?.server;
       if (home && battle.servers?.[0] !== home) {
         battle.servers = [home];
         live.rosterDirty = true;
       }
-      if (home) loadLayout(home);
+      if (home) loadLayout(HeimdallLive.layoutKey(watched));
       renderCameraChips();
       renderLiveStatus();
       return;
@@ -1438,29 +1446,39 @@
     live.rosterDirty = true;
   }
 
-  // loadLayout fetches the season structures for the watched server once; a
-  // server without a layout file simply shows none.
-  async function loadLayout(server) {
-    if (live.layoutServer === server) return;
-    live.layoutServer = server;
+  // loadLayout fetches the season structures for the watched map once per key
+  // (a server id, or "s7" for every Season 7 server); a map without a layout
+  // file simply shows none.
+  async function loadLayout(key) {
+    if (!key || live.layoutKey === key) return;
+    live.layoutKey = key;
     live.layout = null;
+    addStructureKeys(null);
     try {
-      const response = await fetch(`data/heimdall/layouts/${server}.json`, { cache: "no-cache" });
-      if (!response.ok || live.layoutServer !== server) return;
+      const response = await fetch(`data/heimdall/layouts/${encodeURIComponent(key)}.json`, { cache: "no-cache" });
+      if (!response.ok || live.layoutKey !== key) return;
       live.layout = HeimdallLive.parseLayout(await response.json());
       if (live.layout) addStructureKeys(live.layout);
     } catch (error) {
-      console.warn(`Heimdall live: no structure layout for server ${server}`, error);
+      console.warn(`Heimdall live: no structure layout "${key}"`, error);
     }
     redrawNeeded = true;
   }
 
+  // addStructureKeys lists the layout's structure kinds in the map key,
+  // replacing a previous layout's (a camera can move from a Season 6 warzone
+  // to a Season 7 map); null just clears them.
   function addStructureKeys(layout) {
     const mapKey = document.querySelector(".map-key");
-    if (!mapKey || mapKey.querySelector(".key-structure")) return;
+    if (!mapKey) return;
+    for (const swatch of mapKey.querySelectorAll(".key-structure")) swatch.closest("span")?.remove();
+    // The page's own Capitol key describes the Season 6 overlay.
+    const overlayKey = mapKey.querySelector(".key-capitol")?.closest("span");
+    if (overlayKey) overlayKey.hidden = layout?.season === 7;
+    if (!layout) return;
     const kinds = new Set(layout.structures.map(structure => structure.kind));
     for (const [kind, style] of Object.entries(STRUCTURE_STYLES)) {
-      if (kind === "capitol" || !kinds.has(kind)) continue;
+      if ((kind === "capitol" && layout.season !== 7) || !kinds.has(kind)) continue;
       const entry = document.createElement("span");
       const swatch = document.createElement("i");
       swatch.className = "key-structure";

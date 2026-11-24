@@ -29,7 +29,7 @@
   let connection = { state: "connecting", attempt: 0, retryAt: 0 };
   let camera = null; // this satellite's latest status from the relay
   let layout = { footprints: {}, structures: [] };
-  let layoutServer = 0;
+  let layoutKey = ""; // the loaded layout: a server id, or "s7" (HeimdallLive.layoutKey)
   let glide = null;
   let fitted = false;
   let lastStats = 0;
@@ -523,9 +523,10 @@
     const before = camera?.area;
     camera = next;
     const area = camera?.area;
-    if (area && area.server !== layoutServer) {
-      layoutServer = area.server;
-      W.loadLayout(area.server).then(loaded => { if (layoutServer === area.server) layout = loaded; });
+    const key = live.layoutKey(area);
+    if (area && key !== layoutKey) {
+      layoutKey = key;
+      W.loadLayout(key).then(loaded => { if (layoutKey === key) layout = loaded; });
     }
     if (area && !fitted) {
       fitted = true;

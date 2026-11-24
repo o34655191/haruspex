@@ -7,6 +7,7 @@
   "use strict";
 
   const W = window.Watchtower;
+  const live = window.HeimdallLive;
   const $ = id => document.getElementById(id);
   const KEY_STORE = "watchtower.operatorKey";
   const POLL_MS = 3000;
@@ -26,7 +27,7 @@
   const POSITION_NAMES = {
     NW: "north-west", N: "north", NE: "north-east", W: "west", E: "east", SW: "south-west", S: "south", SE: "south-east",
   };
-  const NO_LAYOUT = { server: 0, footprints: {}, structures: [] };
+  const NO_LAYOUT = { key: "", footprints: {}, structures: [] };
 
   // ?sat= picks the satellite to aim; the roster switches by reloading with it.
   const chosen = W.byId(new URLSearchParams(location.search).get("sat"));
@@ -40,9 +41,9 @@
   let draft = null;        // { server, left, bottom, right, top } previewed, not sent
   let pending = null;      // { index, area } while a move is on its way
   let picker = null;
-  let layout = NO_LAYOUT;  // season structures of layout.server
-  let layoutWanted = 0;    // the server whose layout is loading
-  let servers = new Map(); // server id -> { server, map, position, zoneX, zoneY } from the relay
+  let layout = NO_LAYOUT;  // season structures of layout.key (a server id, or "s7")
+  let layoutWanted = "";   // the layout key that is loading
+  let servers = new Map(); // server id -> { server, map, position, zoneX, zoneY, season, group } from the relay
   let serversNote = "";    // why there is no server list
   let serversRetryAt = 0;
   let quip = 0;
@@ -118,7 +119,9 @@
     pollTimer = setTimeout(poll, pending || state?.state === "moving" ? POLL_MOVING_MS : POLL_MS);
   }
 
-  // parseServers keeps the well-formed entries of the relay's server list.
+  // parseServers keeps the well-formed entries of the relay's server list. A
+  // Season 6 server has a map and position on the big map; a Season 7 one is
+  // on its own map and names the lw_season group of its 8 servers.
   function parseServers(body) {
     const list = Array.isArray(body?.servers) ? body.servers : [];
     return list.filter(s => Number.isInteger(s?.server) && s.server > 0 && Number.isInteger(s.zoneX) && Number.isInteger(s.zoneY))
@@ -126,7 +129,18 @@
         server: s.server, zoneX: s.zoneX, zoneY: s.zoneY,
         map: Number.isInteger(s.map) && s.map > 0 ? s.map : 0,
         position: Object.hasOwn(POSITION_NAMES, s.position) ? s.position : "",
+        season: s.season === 7 ? 7 : 0,
+        group: s.season === 7 && Number.isInteger(s.group) && s.group > 0 ? s.group : 0,
       }));
+  }
+
+  // layoutKeyFor is the structure layout of a server in the list (every
+  // Season 7 server shares "s7"); the satellite's own area decides when the
+  // list has no entry for it.
+  function layoutKeyFor(server) {
+    const s = servers.get(server);
+    if (s) return live.layoutKey({ server, season: s.season });
+    return live.layoutKey(state?.area.server === server ? state.area : { server });
   }
 
   // loadServers asks the relay which servers a move may name. A relay that
@@ -209,23 +223,25 @@
   }
 
   // ---- picker map ------------------------------------------------------------
-  // wantLayout loads a server's season structures once; the picker redraws
-  // when they arrive, unless the operator has picked another server since.
-  function wantLayout(server) {
-    if (layoutWanted === server) return;
-    layoutWanted = server; // a load for a server since left is then ignored
-    if (layout.server === server) return;
-    W.loadLayout(server).then(loaded => {
-      if (layoutWanted !== server) return;
-      layout = { ...loaded, server };
+  // wantLayout loads a map's season structures once per layout key (all
+  // Season 7 servers share one); the picker redraws when they arrive, unless
+  // the operator has picked a server with another layout since.
+  function wantLayout(key) {
+    if (layoutWanted === key) return;
+    layoutWanted = key; // a load for a layout since left is then ignored
+    if (layout.key === key) return;
+    W.loadLayout(key).then(loaded => {
+      if (layoutWanted !== key) return;
+      layout = { ...loaded, key };
       picker = null;
       render();
     });
   }
 
   function buildPicker() {
-    wantLayout(draft.server);
-    const shown = layout.server === draft.server ? layout : NO_LAYOUT;
+    const key = layoutKeyFor(draft.server);
+    wantLayout(key);
+    const shown = layout.key === key ? layout : NO_LAYOUT;
     const svg = W.warzoneSvg(shown, { detail: true, label: `Warzone S${draft.server} with ${sat.name}'s box` });
     const dim = W.dimOutside(svg, [draft], 0.45);
     const overlays = W.svgEl("g", {}, svg);
@@ -351,7 +367,18 @@
   }
 
   function serverLabel(s) {
+    if (s.season === 7) return `S${s.server} · S7`;
     return s.position ? `S${s.server} · ${s.position}` : `S${s.server}`;
+  }
+
+  // mapHint says where a server's map is: a Season 7 server's own map, or its
+  // warzone on the Season 6 big map.
+  function mapHint(s, fallback) {
+    if (s?.season === 7) return `Season 7 group ${s.group} · own map`;
+    if (!s && fallback?.area.season === 7) return "Season 7 · own map";
+    const place = s?.map ? `Season map ${s.map}, ${POSITION_NAMES[s.position]} · ` : "";
+    const zone = s ? `zone (${s.zoneX}, ${s.zoneY})` : `zone (${fallback.zoneX}, ${fallback.zoneY})`;
+    return place + zone;
   }
 
   function renderServer() {
@@ -361,41 +388,53 @@
     if (!servers.size) {
       if (select.value !== String(current)) select.replaceChildren(new Option(`S${current}`, String(current)));
       select.disabled = true;
-      setText($("serverHint"), `Zone (${state.zoneX}, ${state.zoneY}) · ${serversNote || "loading the server list…"}`);
+      setText($("serverHint"), `${mapHint(null, state)} · ${serversNote || "loading the server list…"}`);
       renderSeasonGrid(null);
       return;
     }
-    if (select.options.length !== servers.size) {
-      select.replaceChildren(...[...servers.values()].map(s => new Option(serverLabel(s), String(s.server))));
+    // Rebuild when the list changes, e.g. when a Season 7 group starts.
+    const options = [...servers.values()].map(s => [serverLabel(s), String(s.server)]);
+    const signature = options.map(([label]) => label).join("|");
+    if (select.dataset.signature !== signature) {
+      select.dataset.signature = signature;
+      select.replaceChildren(...options.map(([label, value]) => new Option(label, value)));
     }
     select.value = String(draft.server);
     select.disabled = locked();
     const s = servers.get(draft.server);
-    const place = s?.map ? `Season map ${s.map}, ${POSITION_NAMES[s.position]} · ` : "";
-    const zone = s ? `zone (${s.zoneX}, ${s.zoneY})` : `zone (${state.zoneX}, ${state.zoneY})`;
     const here = draft.server === current ? "satellite is here" : `satellite is over S${current}`;
-    setText($("serverHint"), `${place}${zone} · ${here}`);
+    setText($("serverHint"), `${mapHint(s, state)} · ${here}`);
     renderSeasonGrid(s);
   }
 
-  // renderSeasonGrid draws the chosen server's season map as a 3×3 of
-  // buttons, so a neighbour is one click away.
+  // renderSeasonGrid shows the chosen server's neighbours, one click away: its
+  // Season 6 map as a 3×3 of positions, or its Season 7 group of 8 servers by
+  // id (each on its own map, so there are no positions).
   function renderSeasonGrid(entry) {
     const grid = $("seasonGrid");
-    const mates = entry?.map ? [...servers.values()].filter(s => s.map === entry.map) : [];
+    const s7 = entry?.season === 7;
+    const mates = s7 ? [...servers.values()].filter(s => s.season === 7 && s.group === entry.group)
+      : entry?.map ? [...servers.values()].filter(s => s.map === entry.map) : [];
     grid.hidden = mates.length === 0;
     if (!mates.length) return;
-    if (grid.dataset.map !== String(entry.map)) {
-      grid.dataset.map = String(entry.map);
-      grid.setAttribute("aria-label", `Season map ${entry.map}`);
-      grid.replaceChildren(...SEASON_GRID.map(position => {
-        const s = mates.find(m => m.position === position);
-        if (!s) return Object.assign(document.createElement("span"), { className: "sg-centre", title: "Centre of the season map: no server" });
-        const button = Object.assign(document.createElement("button"), { type: "button", textContent: `S${s.server}`, title: `S${s.server} · ${POSITION_NAMES[position]}` });
-        button.dataset.server = String(s.server);
-        button.addEventListener("click", () => chooseServer(s.server));
-        return button;
-      }));
+    const id = s7 ? `s7:${entry.group}` : `s6:${entry.map}`;
+    if (grid.dataset.map !== id) {
+      grid.dataset.map = id;
+      grid.classList.toggle("is-group", s7);
+      grid.setAttribute("aria-label", s7 ? `Season 7 group ${entry.group}` : `Season map ${entry.map}`);
+      const button = (s, title) => {
+        const node = Object.assign(document.createElement("button"), { type: "button", textContent: `S${s.server}`, title });
+        node.dataset.server = String(s.server);
+        node.addEventListener("click", () => chooseServer(s.server));
+        return node;
+      };
+      grid.replaceChildren(...(s7
+        ? mates.map(s => button(s, `S${s.server} · Season 7 group ${s.group}`))
+        : SEASON_GRID.map(position => {
+          const s = mates.find(m => m.position === position);
+          if (!s) return Object.assign(document.createElement("span"), { className: "sg-centre", title: "Centre of the season map: no server" });
+          return button(s, `S${s.server} · ${POSITION_NAMES[position]}`);
+        })));
     }
     for (const button of grid.querySelectorAll("button")) {
       const id = Number(button.dataset.server);
